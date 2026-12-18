@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>球型 360 全景拍攝與合成</title>
+<meta name="claude:search" content="分多個角度拍照或匯入照片，用手機陀螺儀記錄方位，在瀏覽器內合成 360 度等距柱狀全景照片，用 Three.js 預覽並匯出附全景中繼資料的 JPEG。類似 Photo Sphere、Street View 拍攝工具。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef1ec;--fg:#14211f;--mut:#5b6b67;--card:#fff;--line:#cfd8d3;--ac:#0b6e7f;--acfg:#fff;--warn:#c4520a;--ok:#2f8a4a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1719;--fg:#e4ece9;--mut:#91a39e;--card:#172225;--line:#2a393c;--ac:#4cc3d6;--acfg:#06222a;--warn:#f08a43;--ok:#62c585;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1719;--fg:#e4ece9;--mut:#91a39e;--card:#172225;--line:#2a393c;--ac:#4cc3d6;--acfg:#06222a;--warn:#f08a43;--ok:#62c585;color-scheme:dark}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;margin:.2em 0 .1em;letter-spacing:.02em}
+h2{font-size:1.1rem;margin:0 0 10px}
+p.lead{color:var(--mut);margin:0 0 18px;max-width:60ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:.85rem;color:var(--mut);gap:4px}
+select,input[type=number]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;min-width:0}
+button,.btn{font:inherit;cursor:pointer;border:1px solid var(--ac);background:transparent;color:var(--ac);padding:9px 14px;border-radius:6px;text-decoration:none;display:inline-block}
+button.p{background:var(--ac);color:var(--acfg);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+.stage{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:760px){.stage{grid-template-columns:1fr 1fr}}
+video,#map,#vc{width:100%;display:block;border-radius:8px;background:#0a0f11}
+video{aspect-ratio:4/3;object-fit:cover}
+#map{aspect-ratio:2/1}
+#vc{aspect-ratio:16/10;touch-action:none;cursor:grab}
+.note{font-size:.85rem;color:var(--mut);margin:8px 0 0}
+#shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;margin-top:12px}
+.shot{border:1px solid var(--line);border-radius:8px;padding:6px;font-size:.75rem}
+.shot img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block}
+.shot .ang{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:5px 0}
+.shot input{width:100%;padding:3px;font-size:.75rem}
+.shot button{padding:3px 6px;font-size:.75rem;width:100%}
+progress{width:100%;height:10px;accent-color:var(--ac)}
+#out img{max-width:100%;border-radius:8px;display:block}
+.hide{display:none}
+#works{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+input[type=range]{accent-color:var(--ac);width:100%}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>球型 360 全景拍攝與合成</h1>
+<p class="lead">站在原地轉身，依地圖上的圓點逐一拍照。工具會用手機感測器記錄每張照片的方向，再合成一張可旋轉檢視的 360 全景。所有處理都在你的瀏覽器內完成，不會上傳照片。</p>
+
+<section>
+<h2>1. 拍攝設定</h2>
+<div class="row">
+<label>拍攝密度<select id="preset"><option value="fast">快速（16 張）</option><option value="std" selected>標準（28 張）</option></select></label>
+<label>相片寬度方向視角（°）<input id="fov" type="number" value="65" min="30" max="120" step="1"></label>
+<label>輸出寬度<select id="osz"><option value="2048">2048 × 1024</option><option value="4096" selected>4096 × 2048</option><option value="8192">8192 × 4096</option></select></label>
+</div>
+<p class="note">視角預設 65° 只是估計值，不同手機不同。拼接處出現錯位時，請調整這個數字（常見範圍 55–75）後重新合成。</p>
+</section>
+
+<section>
+<h2>2. 拍攝或匯入</h2>
+<div class="row" style="margin-bottom:12px">
+<button class="p" id="camBtn">開啟相機與感測器</button>
+<button id="snap" disabled>拍下這張</button>
+<label class="btn" style="flex-direction:row;color:var(--ac)">匯入照片<input id="imp" type="file" accept="image/*" multiple hidden></label>
+<label class="btn" style="flex-direction:row;color:var(--ac)">用系統相機拍一張<input id="nat" type="file" accept="image/*" capture="environment" hidden></label>
+</div>
+<div class="stage">
+<video id="vid" playsinline muted></video>
+<canvas id="map" width="800" height="400" aria-label="拍攝進度地圖"></canvas>
+</div>
+<p class="note" id="status">地圖說明：橘色圓圈是下一個建議的拍攝方向，綠點是已拍，黃色十字是目前相機方向。沒有感測器時，照片會依序套用建議方向。</p>
+<div id="shots"></div>
+</section>
+
+<section>
+<h2>3. 合成</h2>
+<div class="row"><button class="p" id="go" disabled>合成 360 照片</button><button id="clr">清除全部</button></div>
+<progress id="prog" value="0" max="1" class="hide"></progress>
+</section>
+
+<section>
+<h2>開啟既有 360 照片</h2>
+<div class="row"><label class="btn" style="flex-direction:row;color:var(--ac)">選擇 360 照片檔<input id="open" type="file" accept="image/*" hidden></label></div>
+<p class="note">支援 2:1 等距柱狀全景圖（JPG、PNG、WebP），可開啟本工具或其他相機輸出的 360 照片。合成過的作品會自動存在這個瀏覽器，下次可從下方直接開啟。</p>
+<div id="works"></div>
+</section>
+
+<section id="res" class="hide">
+<h2>4. 360 檢視與匯出</h2>
+<canvas id="vc"></canvas>
+<div class="row" style="margin-top:8px"><button id="gy">陀螺儀檢視</button><button id="ar">自動旋轉</button><button id="pl">小行星視角</button><button id="fs">全螢幕</button></div>
+<div class="row" style="margin-top:8px"><button data-v="0">前</button><button data-v="90">右</button><button data-v="180">後</button><button data-v="270">左</button><button data-v="up">上</button><button data-v="down">下</button><label style="flex:1;min-width:150px">視野大小（越小越放大）<input id="zm" type="range" min="30" max="120" value="75"></label></div>
+<p class="note" id="vinfo"></p>
+<p class="note">拖曳旋轉，滾輪或雙指縮放。這是低解析即時預覽，每拍一張或調整角度、視角都會自動更新。要完整解析度並匯出，請按「合成 360 照片」。</p>
+<div id="out" style="margin-top:12px"></div>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), R=Math.PI/180;
+const PRESETS={fast:[[0,6],[50,4],[-50,4],[90,1],[-90,1]],std:[[0,10],[45,8],[-45,8],[90,1],[-90,1]]};
+let shots=[],ori=null,stream=null,pending=null;
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function targets(){const t=[];PRESETS[$('preset').value].forEach(([p,n])=>{for(let i=0;i<n;i++)t.push({pitch:p,yaw:n==1?0:i*360/n})});return t}
+function basis(y,p,r){y*=R;p*=R;r*=R;const f=[Math.sin(y)*Math.cos(p),Math.cos(y)*Math.cos(p),Math.sin(p)],re=[Math.cos(y),-Math.sin(y),0],ue=cross(re,f),c=Math.cos(r),s=Math.sin(r);
+ return{f,right:re.map((v,i)=>v*c+ue[i]*s),up:re.map((v,i)=>ue[i]*c-v*s)}}
+function eulerToYPR(a,b,g){a*=R;b*=R;g*=R;
+ const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cg=Math.cos(g),sg=Math.sin(g);
+ let X=[ca*cg-sa*sb*sg,cg*sa+ca*sb*sg,-cb*sg],Y=[-cb*sa,ca*cb,sb],Z=[cg*sa*sb+ca*sg,sa*sg-ca*cg*sb,cb*cg];
+ const th=((screen.orientation&&screen.orientation.angle)||0)*R,c=Math.cos(th),s=Math.sin(th);
+ const X2=X.map((v,i)=>v*c-Y[i]*s);
+ const f=Z.map(v=>-v),yaw=Math.atan2(f[0],f[1]),pitch=Math.asin(Math.max(-1,Math.min(1,f[2])));
+ const re=[Math.cos(yaw),-Math.sin(yaw),0],ue=cross(re,f),roll=Math.atan2(dot(X2,ue),dot(X2,re));
+ return{yaw:(yaw/R+360)%360,pitch:pitch/R,roll:roll/R}}
+const angDist=(a,b)=>{const A=basis(a.yaw,a.pitch,0).f,B=basis(b.yaw,b.pitch,0).f;return Math.acos(Math.max(-1,Math.min(1,dot(A,B))))/R};
+function nextTarget(){return targets().find(t=>!shots.some(s=>angDist(s,t)<18))||null}
+
+// ---- sensors & camera
+function onOri(e){if(e.alpha!=null)ori=eulerToYPR(e.alpha,e.beta,e.gamma)}
+$('camBtn').onclick=async()=>{
+ try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){await DeviceOrientationEvent.requestPermission()}}catch(e){}
+ window.addEventListener('deviceorientation',onOri);
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}},audio:false});
+  $('vid').srcObject=stream;await $('vid').play();$('snap').disabled=false;
+  $('status').textContent='相機已開啟。對準橘色圓圈的方向後按「拍下這張」。'}
+ catch(e){$('status').textContent='無法開啟相機（'+e.name+'）。請改用「用系統相機拍一張」或「匯入照片」。'}};
+function addShot(src,w,h,pose){
+ const m=Math.min(1,1600/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.round(w*m);c.height=Math.round(h*m);
+ c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+ shots.push({c,yaw:pose.yaw,pitch:pose.pitch,roll:pose.roll||0,url:c.toDataURL('image/jpeg',.6)});renderShots()}
+$('snap').onclick=()=>{const v=$('vid');if(!v.videoWidth)return;
+ const t=nextTarget()||{yaw:0,pitch:0};const pose=ori?{...ori}:{yaw:t.yaw,pitch:t.pitch,roll:0};
+ addShot(v,v.videoWidth,v.videoHeight,pose)};
+async function load(files,sensorless){
+ for(const f of [...files].sort((a,b)=>a.name.localeCompare(b.name))){
+  const bmp=await createImageBitmap(f);const t=nextTarget()||{yaw:0,pitch:0};
+  addShot(bmp,bmp.width,bmp.height,{yaw:t.yaw,pitch:t.pitch,roll:0})}}
+$('imp').onchange=e=>{load(e.target.files);e.target.value=''};
+$('nat').onchange=e=>{load(e.target.files);e.target.value=''};
+$('preset').onchange=renderShots;
+
+function renderShots(){
+ const box=$('shots');box.innerHTML='';
+ shots.forEach((s,i)=>{const d=document.createElement('div');d.className='shot';
+  d.innerHTML=`<img alt="第 ${i+1} 張" src="${s.url}"><div class="ang">${['yaw','pitch','roll'].map(k=>`<label>${{yaw:'方位',pitch:'仰角',roll:'旋轉'}[k]}<input type="number" step="1" data-k="${k}" value="${Math.round(s[k])}"></label>`).join('')}</div><button>刪除</button>`;
+  d.querySelectorAll('input').forEach(inp=>inp.onchange=()=>{s[inp.dataset.k]=+inp.value;schedulePreview()});
+  d.querySelector('button').onclick=()=>{shots.splice(i,1);renderShots()};box.appendChild(d)});
+ $('go').disabled=shots.length<1;schedulePreview();
+ if(!stream)$('status').textContent=`已有 ${shots.length} 張。拍攝方向可在每張縮圖下方微調（單位：度）。`}
+$('clr').onclick=()=>{shots=[];renderShots()};
+
+// ---- progress map
+const mc=$('map'),mx=mc.getContext('2d');
+function pt(yaw,pitch){let y=((yaw+180)%360+360)%360;return[y/360*mc.width,(90-pitch)/180*mc.height]}
+function drawMap(){
+ const W=mc.width,H=mc.height;mx.fillStyle='#0a0f11';mx.fillRect(0,0,W,H);
+ mx.strokeStyle='#26363a';mx.lineWidth=1;mx.beginPath();
+ for(let x=0;x<=W;x+=W/12){mx.moveTo(x,0);mx.lineTo(x,H)}for(let y=0;y<=H;y+=H/6){mx.moveTo(0,y);mx.lineTo(W,y)}mx.stroke();
+ const nt=nextTarget();
+ targets().forEach(t=>{const[x,y]=pt(t.yaw,t.pitch);mx.strokeStyle='#6b8187';mx.lineWidth=2;mx.beginPath();mx.arc(x,y,12,0,7);mx.stroke();
+  if(nt&&t===nt){mx.strokeStyle='#f08a43';mx.lineWidth=4;mx.beginPath();mx.arc(x,y,17,0,7);mx.stroke()}});
+ shots.forEach(s=>{const[x,y]=pt(s.yaw,s.pitch);mx.fillStyle='#62c585';mx.beginPath();mx.arc(x,y,8,0,7);mx.fill()});
+ if(ori){const[x,y]=pt(ori.yaw,ori.pitch);mx.strokeStyle='#ffd84d';mx.lineWidth=3;mx.beginPath();mx.moveTo(x-16,y);mx.lineTo(x+16,y);mx.moveTo(x,y-16);mx.lineTo(x,y+16);mx.stroke()}
+ requestAnimationFrame(drawMap)}
+drawMap();
+
+// ---- stitching (inverse equirectangular projection with feather blending)
+const sleep=()=>new Promise(r=>setTimeout(r));
+let outCanvas=null;
+let busy=false,again=false,timer=null;
+function schedulePreview(){if(!shots.length)return;clearTimeout(timer);timer=setTimeout(async()=>{if(busy){again=true;return}busy=true;
+ try{await runStitch(1024,true)}catch(e){$('status').textContent='預覽失敗：'+e.message}
+ busy=false;if(again){again=false;schedulePreview()}},400)}
+async function runStitch(W,quick){
+ const H=W/2,hf=+$('fov').value*R,prog=$('prog');
+ if(!quick){$('go').disabled=true;prog.classList.remove('hide');prog.value=0}
+ const S=shots.map(s=>{const w=s.c.width,h=s.c.height,F=(w/2)/Math.tan(hf/2),b=basis(s.yaw,s.pitch,s.roll);
+  return{w,h,F,cx:w/2,cy:h/2,d:s.c.getContext('2d').getImageData(0,0,w,h).data,f:b.f,r:b.right,u:b.up,lim:Math.cos(Math.atan(Math.hypot(w,h)/2/F))}});
+ const out=document.createElement('canvas');out.width=W;out.height=H;const ctx=out.getContext('2d'),img=ctx.createImageData(W,H),o=img.data;
+ const sl=new Float32Array(W),cl=new Float32Array(W);for(let i=0;i<W;i++){const l=((i+.5)/W)*2*Math.PI-Math.PI;sl[i]=Math.sin(l);cl[i]=Math.cos(l)}
+ for(let j=0;j<H;j++){
+  const lat=Math.PI/2-((j+.5)/H)*Math.PI,cla=Math.cos(lat),sla=Math.sin(lat);
+  for(let i=0;i<W;i++){
+   const dx=sl[i]*cla,dy=cl[i]*cla,dz=sla;let r=0,g=0,b=0,ws=0;
+   for(let k=0;k<S.length;k++){const s=S[k],z=dx*s.f[0]+dy*s.f[1]+dz*s.f[2];if(z<s.lim||z<.05)continue;
+    const px=s.cx+s.F*(dx*s.r[0]+dy*s.r[1]+dz*s.r[2])/z,py=s.cy-s.F*(dx*s.u[0]+dy*s.u[1]+dz*s.u[2])/z;
+    const nx=(px-s.cx)/s.cx,ny=(py-s.cy)/s.cy;if(nx<=-1||nx>=1||ny<=-1||ny>=1)continue;
+    let w=(1-nx*nx)*(1-ny*ny);w*=w;
+    const x0=Math.min(s.w-2,Math.max(0,Math.floor(px-.5))),y0=Math.min(s.h-2,Math.max(0,Math.floor(py-.5))),fx=px-.5-x0,fy=py-.5-y0,a=(y0*s.w+x0)*4,c=a+s.w*4;
+    const w00=(1-fx)*(1-fy),w10=fx*(1-fy),w01=(1-fx)*fy,w11=fx*fy;
+    r+=w*(s.d[a]*w00+s.d[a+4]*w10+s.d[c]*w01+s.d[c+4]*w11);
+    g+=w*(s.d[a+1]*w00+s.d[a+5]*w10+s.d[c+1]*w01+s.d[c+5]*w11);
+    b+=w*(s.d[a+2]*w00+s.d[a+6]*w10+s.d[c+2]*w01+s.d[c+6]*w11);ws+=w}
+   const p=(j*W+i)*4;if(ws>0){o[p]=r/ws;o[p+1]=g/ws;o[p+2]=b/ws}else{o[p]=20;o[p+1]=26;o[p+2]=30}o[p+3]=255}
+  if(j%24==0){prog.value=j/H;await sleep()}}
+ ctx.putImageData(img,0,0);
+ if(quick){$('res').classList.remove('hide');setTexture(out);return}
+ outCanvas=out;prog.value=1;$('go').disabled=false;showResult(out)}
+$('go').onclick=()=>runStitch(+$('osz').value,false).catch(e=>{$('go').disabled=false;$('status').textContent='合成失敗：'+e.message+'。請改用較小的輸出寬度。'});
+
+// ---- export with GPano XMP so Google Photos / Facebook treat it as 360
+async function withXmp(blob,W,H){
+ const buf=new Uint8Array(await blob.arrayBuffer()),te=new TextEncoder();
+ const xmp=`<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"><GPano:UsePanoramaViewer>True</GPano:UsePanoramaViewer><GPano:ProjectionType>equirectangular</GPano:ProjectionType><GPano:FullPanoWidthPixels>${W}</GPano:FullPanoWidthPixels><GPano:FullPanoHeightPixels>${H}</GPano:FullPanoHeightPixels><GPano:CroppedAreaImageWidthPixels>${W}</GPano:CroppedAreaImageWidthPixels><GPano:CroppedAreaImageHeightPixels>${H}</GPano:CroppedAreaImageHeightPixels><GPano:CroppedAreaLeftPixels>0</GPano:CroppedAreaLeftPixels><GPano:CroppedAreaTopPixels>0</GPano:CroppedAreaTopPixels></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+ const hdr=te.encode("http://ns.adobe.com/xap/1.0/\0"),body=te.encode(xmp),len=2+hdr.length+body.length;
+ const seg=new Uint8Array(4+hdr.length+body.length);seg.set([0xFF,0xE1,len>>8,len&255]);seg.set(hdr,4);seg.set(body,4+hdr.length);
+ const o=new Uint8Array(buf.length+seg.length);o.set(buf.subarray(0,2));o.set(seg,2);o.set(buf.subarray(2),2+seg.length);
+ return new Blob([o],{type:'image/jpeg'})}
+async function showResult(c){
+ $('res').classList.remove('hide');setTexture(c);
+ const raw=await new Promise(r=>c.toBlob(r,'image/jpeg',.92)),blob=await withXmp(raw,c.width,c.height),url=URL.createObjectURL(blob);
+ saveWork(blob,c);
+ $('out').innerHTML=`<details><summary>平面全景圖（等距柱狀投影）</summary><img alt="合成後的 360 全景" src="${url}"></details><p class="note">檔案約 ${(blob.size/1048576).toFixed(1)} MB。長按（手機）或按右鍵（電腦）圖片即可儲存；也可試試下方按鈕。</p><a class="btn" download="panorama-360.jpg" href="${url}">下載 JPEG</a>`;
+ $('res').scrollIntoView({behavior:'smooth'})}
+
+// ---- Three.js viewer
+let ren,scene,cam,mat,lon=0,lat=0,vfov=75,drag=null,auto=false,gyroOn=false;
+function initViewer(){
+ const cv=$('vc');ren=new THREE.WebGLRenderer({canvas:cv,antialias:true});scene=new THREE.Scene();
+ cam=new THREE.PerspectiveCamera(vfov,16/10,.1,100);const g=new THREE.SphereGeometry(10,64,48);g.scale(-1,1,1);
+ mat=new THREE.MeshBasicMaterial();scene.add(new THREE.Mesh(g,mat));
+ cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,lon,lat];cv.setPointerCapture(e.pointerId)});
+ cv.addEventListener('pointermove',e=>{if(!drag)return;const k=vfov/cv.clientHeight;lon=drag[2]-(e.clientX-drag[0])*k;lat=Math.max(-85,Math.min(85,drag[3]+(e.clientY-drag[1])*k))});
+ cv.addEventListener('pointerup',()=>drag=null);
+ cv.addEventListener('wheel',e=>{e.preventDefault();vfov=Math.max(30,Math.min(100,vfov+e.deltaY*.05));cam.fov=vfov;cam.updateProjectionMatrix()},{passive:false});
+ const loop=()=>{const zv=$('zm');if(+zv.value!==Math.round(vfov))zv.value=vfov;if(cam.fov!==vfov){cam.fov=vfov;cam.updateProjectionMatrix()}if(auto&&!drag&&!gyroOn)lon+=.12;if(gyroOn&&ori){lon=ori.yaw-90;lat=Math.max(-85,Math.min(85,ori.pitch))}const w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==w*devicePixelRatio){ren.setPixelRatio(devicePixelRatio);ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+  const ph=(90-lat)*R,th=lon*R;cam.lookAt(Math.sin(ph)*Math.cos(th),Math.cos(ph),Math.sin(ph)*Math.sin(th));ren.render(scene,cam);requestAnimationFrame(loop)};loop()}
+function setTexture(c){if(!window.THREE){$('status').textContent='3D 預覽函式庫載入失敗，請檢查網路後重新整理。';return}
+ if(!ren){initViewer();lon=-90;lat=0}if(mat.map)mat.map.dispose();
+ const mt=ren.capabilities.maxTextureSize;if(c.width>mt){const d=document.createElement('canvas');d.width=mt;d.height=mt/2;d.getContext('2d').drawImage(c,0,0,d.width,d.height);c=d}
+ const t=new THREE.CanvasTexture(c);t.minFilter=THREE.LinearFilter;mat.map=t;mat.needsUpdate=true}
+$('fov').onchange=schedulePreview;
+// ---- open existing 360 photos & saved works
+async function loadPano(src,label){
+ const bmp=await createImageBitmap(src),W=Math.min(bmp.width,8192),H=Math.round(bmp.height*W/bmp.width);
+ const c=document.createElement('canvas');c.width=W;c.height=H;c.getContext('2d').drawImage(bmp,0,0,W,H);
+ $('out').innerHTML='';$('res').classList.remove('hide');setTexture(c);lon=-90;lat=0;vfov=75;
+ $('vinfo').textContent=label+'（'+bmp.width+'×'+bmp.height+(Math.abs(bmp.width/bmp.height-2)>.05?'，比例不是 2:1，畫面可能變形':'')+'）';
+ $('res').scrollIntoView({behavior:'smooth'})}
+function fillOut(blob){const url=URL.createObjectURL(blob);$('out').innerHTML=`<details><summary>平面全景圖（等距柱狀投影）</summary><img alt="全景" src="${url}"></details><a class="btn" download="panorama-360.jpg" href="${url}">下載 JPEG</a>`}
+$('open').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{await loadPano(f,f.name)}catch(err){$('status').textContent='無法開啟此檔案：'+err.message}};
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{const v=b.dataset.v;auto=false;gyroOn=false;$('ar').textContent='自動旋轉';$('gy').textContent='陀螺儀檢視';if(v==='up')lat=85;else if(v==='down')lat=-85;else{lon=-90+ +v;lat=0}});
+$('zm').oninput=e=>{vfov=+e.target.value};
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('pano360',1);r.onupgradeneeded=()=>r.result.createObjectStore('works',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const tx=async(mode,fn)=>{const db=await idb();return new Promise((res,rej)=>{const t=db.transaction('works',mode),q=fn(t.objectStore('works'));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)})};
+async function saveWork(blob,c){try{const t=document.createElement('canvas');t.width=240;t.height=120;t.getContext('2d').drawImage(c,0,0,240,120);await tx('readwrite',s=>s.add({date:Date.now(),w:c.width,thumb:t.toDataURL('image/jpeg',.7),blob}));listWorks()}catch(e){}}
+async function listWorks(){const box=$('works');
+ try{const all=await tx('readonly',s=>s.getAll());box.innerHTML='';
+  if(!all.length){box.innerHTML='<p class="note">還沒有存檔的作品。</p>';return}
+  all.reverse().forEach(w=>{const d=document.createElement('div');d.className='shot';
+   d.innerHTML=`<img style="aspect-ratio:2/1" alt="作品縮圖" src="${w.thumb}"><div style="margin:4px 0">${new Date(w.date).toLocaleString('zh-TW')}<br>${w.w}px 寬</div><div class="row" style="gap:4px"><button style="flex:1">檢視</button><button style="flex:1">刪除</button></div>`;
+   const[b1,b2]=d.querySelectorAll('button');
+   b1.onclick=async()=>{try{await loadPano(w.blob,'存檔作品');fillOut(w.blob)}catch(err){$('status').textContent='無法開啟：'+err.message}};
+   b2.onclick=async()=>{await tx('readwrite',s=>s.delete(w.id));listWorks()};box.appendChild(d)})
+ }catch(e){box.innerHTML='<p class="note">此環境無法使用瀏覽器儲存，仍可用上方按鈕開啟檔案。</p>'}}
+listWorks();
+$('ar').onclick=()=>{auto=!auto;$('ar').textContent=auto?'停止旋轉':'自動旋轉'};
+$('gy').onclick=async()=>{
+ if(gyroOn){gyroOn=false;$('gy').textContent='陀螺儀檢視';return}
+ try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){await DeviceOrientationEvent.requestPermission()}}catch(e){}
+ window.addEventListener('deviceorientation',onOri);
+ setTimeout(()=>{if(!ori){$('status').textContent='偵測不到陀螺儀，請在手機上使用，或改用拖曳。'}else{gyroOn=true;$('gy').textContent='關閉陀螺儀'}},600)};
+$('pl').onclick=()=>{const on=$('pl').dataset.on!=='1';$('pl').dataset.on=on?'1':'0';vfov=on?120:75;lat=on?-85:0;cam.fov=vfov;cam.updateProjectionMatrix();$('pl').textContent=on?'一般視角':'小行星視角'};
+$('fs').onclick=()=>{try{$('vc').requestFullscreen()}catch(e){$('status').textContent='此環境不允許全螢幕。'}};
+renderShots();
+</script>
+</body>
+</html>
